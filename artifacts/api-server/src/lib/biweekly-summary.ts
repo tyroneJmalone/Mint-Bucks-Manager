@@ -69,7 +69,7 @@ export interface SummaryData {
   redeemedCents: number;
   outstandingCount: number;
   outstandingCents: number;
-  clients: { name: string; company: string | null; count: number; cents: number }[];
+  clients: { name: string; company: string | null; count: number; cents: number; nearestExpiration: Date | null }[];
 }
 
 function cents(amount: string | number): number {
@@ -97,6 +97,7 @@ export async function loadSummary(period: SummaryPeriod, asOf: Date): Promise<Su
       company: customersTable.companyName,
       count: sql<number>`count(${creditsTable.id})::int`,
       amount: sql<string>`sum(${creditsTable.amountRemaining})`,
+      nearestExpiration: sql<string | null>`min(${creditsTable.expiresAt})`,
     }).from(creditsTable)
       .innerJoin(customersTable, eq(customersTable.id, creditsTable.customerId))
       .where(and(
@@ -108,6 +109,7 @@ export async function loadSummary(period: SummaryPeriod, asOf: Date): Promise<Su
       .orderBy(customersTable.name, customersTable.id);
     const rows = clients.map(c => ({
       name: c.name, company: c.company, count: c.count, cents: cents(c.amount),
+      nearestExpiration: c.nearestExpiration ? new Date(c.nearestExpiration) : null,
     }));
     return {
       issuedCount: issued.count, issuedCents: cents(issued.amount),
@@ -130,7 +132,7 @@ const usd = (amount: number) => new Intl.NumberFormat("en-US", {
 }).format(amount / 100);
 
 export function renderSummary(period: SummaryPeriod, data: SummaryData, asOf: Date): string {
-  const clients = data.clients.map(c => `<tr><td>${escapeHtml(c.name)}</td><td>${escapeHtml(c.company ?? "—")}</td><td>${c.count}</td><td>${usd(c.cents)}</td></tr>`).join("");
+  const clients = data.clients.map(c => `<tr><td>${escapeHtml(c.name)}</td><td>${escapeHtml(c.company ?? "—")}</td><td>${c.count}</td><td>${usd(c.cents)}</td><td>${c.nearestExpiration ? c.nearestExpiration.toLocaleDateString("en-US", { timeZone: ZONE, year: "numeric", month: "short", day: "numeric" }) : "No expiration"}</td></tr>`).join("");
   return `<div style="font-family:Arial,sans-serif;color:#173326;max-width:720px">
     <h1>Mint Bucks biweekly summary</h1>
     <p>Previous 14 New York calendar days: <strong>${period.startDay} through ${dayAt(dateMs(period.endDay) - DAY)}</strong> (start inclusive, end exclusive).</p>
@@ -138,8 +140,8 @@ export function renderSummary(period: SummaryPeriod, data: SummaryData, asOf: Da
     Redeemed: <strong>${data.redeemedCount}</strong> transactions, <strong>${usd(data.redeemedCents)}</strong></p>
     <h2>Usable outstanding credit</h2>
     <p>As of ${escapeHtml(asOf.toLocaleString("en-US", { timeZone: ZONE, timeZoneName: "short" }))}: <strong>${data.outstandingCount}</strong> credits, <strong>${usd(data.outstandingCents)}</strong> remaining. Expired, voided/cancelled and fully redeemed credits are excluded.</p>
-    <table cellpadding="8" border="1" style="border-collapse:collapse"><thead><tr><th>Client</th><th>Company</th><th>Credits</th><th>Remaining</th></tr></thead>
-    <tbody>${clients || '<tr><td colspan="4">No usable outstanding credits</td></tr>'}</tbody></table>
+    <table cellpadding="8" border="1" style="border-collapse:collapse"><thead><tr><th>Client</th><th>Company</th><th>Credits</th><th>Remaining</th><th>Nearest credit expiration (Eastern)</th></tr></thead>
+    <tbody>${clients || '<tr><td colspan="5">No usable outstanding credits</td></tr>'}</tbody></table>
   </div>`;
 }
 

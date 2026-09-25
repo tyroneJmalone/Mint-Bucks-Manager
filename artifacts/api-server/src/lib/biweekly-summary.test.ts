@@ -73,6 +73,28 @@ describe("biweekly Mint Bucks summary", () => {
     expect(renderSummary(period, result, due)).not.toContain("<Alice>");
   });
 
+  it("shows each client's earliest future expiration in Eastern time, ignoring expired/voided and null dates", async () => {
+    const expiring = await customer("Expiring client");
+    const never = await customer("No-expiration client");
+    await credit(expiring.id, "1.00", "1.00", "active", new Date("2026-12-01T04:00:00Z")); // Nov 30 ET
+    await credit(expiring.id, "2.00", "2.00", "partially_redeemed", new Date("2026-11-20T05:00:00Z"));
+    await credit(expiring.id, "3.00", "3.00", "active", null);
+    await credit(expiring.id, "4.00", "4.00", "active", new Date("2026-11-09T12:59:59Z"));
+    await credit(expiring.id, "5.00", "5.00", "cancelled", new Date("2026-11-10T05:00:00Z"));
+    await credit(never.id, "6.00", "6.00", "active", null);
+    const summary = await loadSummary(period, due);
+    expect(summary.outstandingCount).toBe(4);
+    expect(summary.clients.find(c => c.name === "Expiring client")).toMatchObject({
+      count: 3, cents: 600, nearestExpiration: new Date("2026-11-20T05:00:00Z"),
+    });
+    expect(summary.clients.find(c => c.name === "No-expiration client")?.nearestExpiration).toBeNull();
+    const html = renderSummary(period, summary, due);
+    expect(html).toContain("Nearest credit expiration (Eastern)");
+    expect(html).toContain("Nov 20, 2026");
+    expect(html).toContain("No expiration");
+    expect(html).not.toContain("Nov 10, 2026");
+  });
+
   it("claims atomically across concurrent passes and retries a failed send with the same provider key", async () => {
     const messages: string[] = [];
     const sender = async (_subject: string, _html: string, key: string) => {
