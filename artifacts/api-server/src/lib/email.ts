@@ -29,6 +29,18 @@ interface SendEmailOptions {
   log?: EmailLogMeta;
 }
 
+/** Internal-only operations digest; uses the same Resend connection and email audit as other mail. */
+export async function sendBiweeklySummaryEmail(subject: string, html: string, idempotencyKey: string): Promise<boolean> {
+  return send({
+    from: `${BUSINESS_NAME} <${FROM_EMAIL}>`,
+    to: ISSUED_EMAIL_BCC,
+    subject,
+    html,
+    idempotencyKey,
+    log: { emailType: "biweekly_summary" },
+  });
+}
+
 function logoImgTag(): string {
   const url = getAppUrl();
   if (!url) return `<div style="font-size:22px;font-weight:bold;color:#16261c;letter-spacing:2px">MINT PRINTWORKS</div>`;

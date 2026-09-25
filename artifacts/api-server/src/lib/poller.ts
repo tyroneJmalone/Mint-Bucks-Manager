@@ -6,8 +6,11 @@ import { getPrintavoConfig, getSetting, setSetting, isPrintavoEnabled, isRewards
 import { fetchRecentOrders } from "./printavo";
 import { sendPrintavoNotificationEmail, sendReminderEmail } from "./email";
 import { runRewardsScan, type RewardsScanResult } from "./rewards";
+import { runBiweeklySummaryPass } from "./biweekly-summary";
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+let summaryTimer: ReturnType<typeof setInterval> | null = null;
+let isSummarizing = false;
 let isPolling = false;
 let isScanning = false;
 
@@ -212,6 +215,15 @@ export async function runRewardsPoll(): Promise<RewardsScanResult | null> {
 export async function startPoller(): Promise<void> {
   stopPoller();
 
+  // Development and production have separate databases. Only the published
+  // production server may send the internal digest to the real recipient.
+  if (process.env.NODE_ENV === "production") {
+    // Check immediately at startup and periodically thereafter, including
+    // after downtime; the DB claim coordinates all production instances.
+    void checkSummary();
+    summaryTimer = setInterval(() => { void checkSummary(); }, 5 * 60 * 1000);
+  }
+
   const [printavoEnabled, rewardsEnabled] = await Promise.all([
     isPrintavoEnabled(),
     isRewardsEnabled(),
@@ -230,6 +242,18 @@ export async function startPoller(): Promise<void> {
   pollTimer = setInterval(() => {
     void tick();
   }, intervalMs);
+}
+
+async function checkSummary(): Promise<void> {
+  if (isSummarizing) return;
+  isSummarizing = true;
+  try {
+    await runBiweeklySummaryPass();
+  } catch (err) {
+    logger.error({ err }, "Biweekly summary pass error");
+  } finally {
+    isSummarizing = false;
+  }
 }
 
 // A single interval tick runs the notification poll and the rewards scan
@@ -442,6 +466,10 @@ export async function runReminderPass(emailSender: ReminderEmailSender = sendRem
 }
 
 export function stopPoller(): void {
+  if (summaryTimer) {
+    clearInterval(summaryTimer);
+    summaryTimer = null;
+  }
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;

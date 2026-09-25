@@ -9,3 +9,4 @@ export * from "./reward_awards";
 export * from "./order_notes";
 export * from "./rule_reminders";
 export * from "./reminder_sends";
+export * from "./biweekly_report_sends";
