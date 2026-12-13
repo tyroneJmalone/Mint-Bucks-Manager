@@ -15,6 +15,8 @@ export type SettingsKey =
   | "printavo_enabled"
   | "printavo_polling_interval"
   | "printavo_last_poll_at"
+  | "printavo_token_expires_at"
+  | "reminders_last_pass_at"
   | "rewards_enabled"
   | "rewards_mode"
   | "rewards_annual_limit"

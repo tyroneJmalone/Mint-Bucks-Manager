@@ -2,7 +2,7 @@
 // Replit-managed Resend connection (handles auth automatically).
 // FROM_EMAIL must be an address on a domain verified in your Resend account.
 import { ReplitConnectors } from "@replit/connectors-sdk";
-import { db, emailLogTable } from "@workspace/db";
+import { db, emailLogTable, heldEmailsTable } from "@workspace/db";
 import { logger } from "./logger";
 import { getAppUrl } from "./appUrl";
 
@@ -27,6 +27,33 @@ interface SendEmailOptions {
   bcc?: string | null;
   idempotencyKey?: string;
   log?: EmailLogMeta;
+  delivery?: DeliveryControl;
+}
+
+/**
+ * Optional hold behaviour for automated emails. When `holdReason` is set the
+ * email is NOT sent; the exact request is saved to held_emails for staff review.
+ * With `holdOnFailure`, a provider rejection/failure is saved there instead of
+ * being retried automatically. `outcome` is filled in by the send.
+ */
+export interface DeliveryControl {
+  holdReason?: "backlog" | null;
+  holdDetail?: string | null;
+  holdOnFailure?: boolean;
+  source?: { type: "notification_log" | "reminder_sends"; id: number };
+  outcome?: "sent" | "held" | "failed";
+  error?: string | null;
+}
+
+export interface StoredEmailPayload {
+  from: string; to: string; subject: string; html: string; cc?: string | null; bcc?: string | null;
+}
+
+/** Splits "Name <a@x.com, b@y.com>" or "a@x.com; b@y.com" into separate addresses. */
+export function splitRecipients(to: string): string | string[] {
+  const inner = to.match(/<([^>]+)>\s*$/)?.[1] ?? to;
+  const parts = inner.split(/[,;]/).map(p => p.trim()).filter(Boolean);
+  return parts.length > 1 ? parts : to;
 }
 
 /** Internal-only operations digest; uses the same Resend connection and email audit as other mail. */
@@ -48,41 +75,98 @@ function logoImgTag(): string {
 }
 
 async function send(opts: SendEmailOptions): Promise<boolean> {
-  const ok = await sendViaResend(opts);
-  if (opts.log) {
-    // Extract the bare address from "Name <addr>" format.
-    const recipient = opts.to.match(/<([^>]+)>/)?.[1] ?? opts.to;
-    db.insert(emailLogTable)
-      .values({
-        customerId: opts.log.customerId ?? null,
-        creditId: opts.log.creditId ?? null,
-        emailType: opts.log.emailType,
-        recipientEmail: recipient,
-        ccEmail: opts.cc ?? null,
-        bccEmail: opts.bcc ?? null,
-        subject: opts.subject,
-        status: ok ? "sent" : "failed",
-        triggeredBy: opts.log.triggeredBy ?? null,
-      })
-      .catch((err) => logger.error({ err }, "Failed to write email log"));
+  const delivery = opts.delivery;
+  if (delivery?.holdReason) {
+    await holdEmail(opts, delivery.holdReason, delivery.holdDetail ?? null);
+    delivery.outcome = "held";
+    writeEmailLog(opts, "held");
+    return false;
   }
+  const { ok, error } = await sendViaResend(opts);
+  if (delivery) {
+    delivery.error = error;
+    delivery.outcome = ok ? "sent" : "failed";
+  }
+  if (!ok && delivery?.holdOnFailure) {
+    await holdEmail(opts, "delivery_failed", error);
+    delivery.outcome = "held";
+  }
+  writeEmailLog(opts, ok ? "sent" : delivery?.outcome === "held" ? "held" : "failed");
+  return ok;
+}
+
+function writeEmailLog(opts: SendEmailOptions, status: "sent" | "failed" | "held"): void {
+  if (!opts.log) return;
+  // Extract the bare address from "Name <addr>" format.
+  const recipient = opts.to.match(/<([^>]+)>/)?.[1] ?? opts.to;
+  db.insert(emailLogTable)
+    .values({
+      customerId: opts.log.customerId ?? null,
+      creditId: opts.log.creditId ?? null,
+      emailType: opts.log.emailType,
+      recipientEmail: recipient,
+      ccEmail: opts.cc ?? null,
+      bccEmail: opts.bcc ?? null,
+      subject: opts.subject,
+      status,
+      triggeredBy: opts.log.triggeredBy ?? null,
+    })
+    .catch((err) => logger.error({ err }, "Failed to write email log"));
+}
+
+async function holdEmail(opts: SendEmailOptions, reason: "backlog" | "delivery_failed", detail: string | null): Promise<void> {
+  const recipient = opts.to.match(/<([^>]+)>/)?.[1] ?? opts.to;
+  await db.insert(heldEmailsTable).values({
+    emailType: opts.log?.emailType ?? "unknown",
+    reason,
+    reasonDetail: reason === "backlog" ? detail : null,
+    lastError: reason === "delivery_failed" ? detail : null,
+    customerId: opts.log?.customerId ?? null,
+    creditId: opts.log?.creditId ?? null,
+    recipient,
+    subject: opts.subject,
+    payload: { from: opts.from, to: opts.to, subject: opts.subject, html: opts.html, cc: opts.cc ?? null, bcc: opts.bcc ?? null },
+    sourceType: opts.delivery?.source?.type ?? null,
+    sourceId: opts.delivery?.source?.id ?? null,
+  }).onConflictDoNothing();
+  logger.warn({ to: opts.to, subject: opts.subject, reason }, "Automated email held for staff review — not sent");
+}
+
+/** Sends a previously held email exactly as stored (staff "Send now"). */
+export async function sendStoredEmail(
+  payload: StoredEmailPayload, idempotencyKey: string, log: EmailLogMeta,
+): Promise<{ ok: boolean; error: string | null }> {
+  const opts: SendEmailOptions = { ...payload, idempotencyKey, log };
+  const result = await sendViaResend(opts);
+  writeEmailLog(opts, result.ok ? "sent" : "failed");
+  return result;
+}
+
+/** Internal admin alert (never held, never retried). */
+export async function sendAdminEmail(to: string, subject: string, html: string, idempotencyKey?: string): Promise<boolean> {
+  const opts: SendEmailOptions = {
+    from: `${BUSINESS_NAME} <${FROM_EMAIL}>`, to, subject, html, idempotencyKey,
+    log: { emailType: "admin_alert" },
+  };
+  const { ok } = await sendViaResend(opts);
+  writeEmailLog(opts, ok ? "sent" : "failed");
   return ok;
 }
 
 export function buildResendEmailPayload(
   opts: Pick<SendEmailOptions, "from" | "to" | "subject" | "html" | "cc" | "bcc">,
-): { from: string; to: string; subject: string; html: string; cc?: string; bcc?: string } {
+): { from: string; to: string | string[]; subject: string; html: string; cc?: string | string[]; bcc?: string | string[] } {
   return {
     from: opts.from,
-    to: opts.to,
+    to: splitRecipients(opts.to),
     subject: opts.subject,
     html: opts.html,
-    ...(opts.cc ? { cc: opts.cc } : {}),
-    ...(opts.bcc ? { bcc: opts.bcc } : {}),
+    ...(opts.cc ? { cc: splitRecipients(opts.cc) } : {}),
+    ...(opts.bcc ? { bcc: splitRecipients(opts.bcc) } : {}),
   };
 }
 
-async function sendViaResend(opts: SendEmailOptions): Promise<boolean> {
+async function sendViaResend(opts: SendEmailOptions): Promise<{ ok: boolean; error: string | null }> {
   try {
     const connectors = new ReplitConnectors();
     const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -104,7 +188,7 @@ async function sendViaResend(opts: SendEmailOptions): Promise<boolean> {
         { to: opts.to, cc: opts.cc ?? null, bcc: opts.bcc ?? null, subject: opts.subject, status: response.status, body },
         "Resend API error",
       );
-      return false;
+      return { ok: false, error: `Email provider rejected the message (HTTP ${response.status}): ${body.slice(0, 500)}` };
     }
 
     const result = await response.json() as { id?: string };
@@ -112,13 +196,13 @@ async function sendViaResend(opts: SendEmailOptions): Promise<boolean> {
       { to: opts.to, cc: opts.cc ?? null, bcc: opts.bcc ?? null, subject: opts.subject, id: result.id },
       "Email sent via Resend",
     );
-    return true;
+    return { ok: true, error: null };
   } catch (err) {
     logger.error(
       { err, to: opts.to, cc: opts.cc ?? null, bcc: opts.bcc ?? null, subject: opts.subject },
       "Failed to send email via Resend",
     );
-    return false;
+    return { ok: false, error: `Could not reach the email provider: ${err instanceof Error ? err.message : String(err)}` };
   }
 }
 
@@ -154,6 +238,8 @@ interface CreditEmailData {
    * with the same key for ~24 hours. Omit for test/manual sends.
    */
   idempotencyKey?: string | null;
+  /** Hold/failure handling for automated sends. */
+  delivery?: DeliveryControl;
 }
 
 export function getIssuedEmailBcc(customerEmail: string, isTest?: boolean): string | null {
@@ -476,6 +562,7 @@ export async function sendReminderEmail(data: CreditEmailData): Promise<boolean>
     // Only pass the idempotency key for non-test sends; test/manual previews
     // must never collide with an automated send's deduplication window.
     idempotencyKey: data.isTest ? undefined : (data.idempotencyKey ?? undefined),
+    delivery: data.isTest ? undefined : data.delivery,
     log: {
       emailType: data.isTest ? "test_reminder" : (data.emailTypeOverride ?? "reminder"),
       customerId: data.customerId ?? null,
@@ -505,6 +592,8 @@ export interface PrintavoNotificationData {
   ownerEmail?: string | null;
   /** Test send: [TEST] subject prefix, warning banner, logged as test type. */
   isTest?: boolean;
+  /** Hold/failure handling for automated sends. */
+  delivery?: DeliveryControl;
 }
 
 export function getPrintavoNotificationBcc(
@@ -583,5 +672,6 @@ export async function sendPrintavoNotificationEmail(data: PrintavoNotificationDa
       emailType: data.isTest ? "test_printavo_notification" : "printavo_notification",
       customerId: data.customerId ?? null,
     },
+    delivery: data.isTest ? undefined : data.delivery,
   });
 }

@@ -374,4 +374,55 @@ describe("runReminderPass", () => {
     expect(rows.length).toBe(1);
     expect(rows[0].deliveryStatus).toBe("sent");
   });
+
+  // ── Hold rules ─────────────────────────────────────────────────────────────
+  it("holds a reminder that is more than a day overdue instead of sending it", async () => {
+    const customer = await createCustomer("hold-late");
+    const rule = await createRule();
+    const reminder = await createAfterIssueReminder(rule.id);
+    // Step existed before the credit, and the credit was issued 10 days ago → due 3 days ago.
+    await db.update(ruleRemindersTable).set({ createdAt: new Date(Date.now() - 30 * DAY_MS) })
+      .where(eq(ruleRemindersTable.id, reminder.id));
+    await createCredit({ customerId: customer.id, ruleId: rule.id });
+
+    const { sender, calls } = makeSender(true);
+    await runReminderPass(sender);
+
+    expect(calls.length).toBe(1);
+    expect(calls[0][0].delivery?.holdReason).toBe("backlog");
+    expect(calls[0][0].delivery?.holdOnFailure).toBe(true);
+  });
+
+  it("does not treat a reminder as late when the reminder step was just added", async () => {
+    const customer = await createCustomer("hold-new-step");
+    const rule = await createRule();
+    await createAfterIssueReminder(rule.id);
+    await createCredit({ customerId: customer.id, ruleId: rule.id });
+
+    const { sender, calls } = makeSender(true);
+    await runReminderPass(sender);
+
+    expect(calls.length).toBe(1);
+    expect(calls[0][0].delivery?.holdReason ?? null).toBeNull();
+  });
+
+  it("marks the claim held (no automatic retry) when the send is held", async () => {
+    const customer = await createCustomer("held-claim");
+    const rule = await createRule();
+    await createAfterIssueReminder(rule.id);
+    const credit = await createCredit({ customerId: customer.id, ruleId: rule.id });
+
+    const calls: Parameters<ReminderEmailSender>[] = [];
+    const sender: ReminderEmailSender = async (data) => {
+      calls.push([data]);
+      if (data.delivery) data.delivery.outcome = "held";
+      return false;
+    };
+    await runReminderPass(sender);
+    await runReminderPass(sender);
+
+    expect(calls.length).toBe(1);
+    const rows = await db.select().from(reminderSendsTable).where(eq(reminderSendsTable.creditId, credit.id));
+    expect(rows[0].deliveryStatus).toBe("held");
+  });
 });

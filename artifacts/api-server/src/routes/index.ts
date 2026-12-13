@@ -9,6 +9,7 @@ import printavoRouter from "./printavo";
 import rewardsRouter from "./rewards";
 import storageRouter from "./storage";
 import emailsRouter from "./emails";
+import heldEmailsRouter from "./heldEmails";
 import { GetAuthMeResponse } from "@workspace/api-zod";
 import { requireAuth, requireApprovedStaff, getStaffProfile } from "../middlewares/requireAuth";
 
@@ -70,5 +71,6 @@ router.use(printavoRouter);
 router.use(rewardsRouter);
 router.use(storageRouter);
 router.use(emailsRouter);
+router.use(heldEmailsRouter);
 
 export default router;

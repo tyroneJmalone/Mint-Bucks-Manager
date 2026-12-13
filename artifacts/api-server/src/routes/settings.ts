@@ -25,6 +25,7 @@ import {
   updateStaffRole,
 } from "../lib/staffAccess";
 import { startPoller, stopPoller } from "../lib/poller";
+import { DEFAULT_PRINTAVO_TOKEN_EXPIRES } from "../lib/adminAlerts";
 import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
@@ -37,8 +38,10 @@ router.get("/settings/printavo", async (_req, res): Promise<void> => {
     getSetting("printavo_enabled"),
     getSetting("printavo_polling_interval"),
   ]);
+  const tokenExpiresAt = await getSetting("printavo_token_expires_at");
 
   res.json({
+    tokenExpiresAt: tokenExpiresAt ?? DEFAULT_PRINTAVO_TOKEN_EXPIRES,
     apiKeyConfigured: !!apiKey,
     email: email ?? null,
     shopUrl: shopUrl ?? null,
@@ -48,7 +51,8 @@ router.get("/settings/printavo", async (_req, res): Promise<void> => {
 });
 
 router.put("/settings/printavo", async (req, res): Promise<void> => {
-  const { apiKey, email, shopUrl, enabled, pollingIntervalMinutes } = req.body as {
+  const { apiKey, email, shopUrl, enabled, pollingIntervalMinutes, tokenExpiresAt } = req.body as {
+    tokenExpiresAt?: string;
     apiKey?: string;
     email?: string;
     shopUrl?: string;
@@ -56,7 +60,14 @@ router.put("/settings/printavo", async (req, res): Promise<void> => {
     pollingIntervalMinutes?: number;
   };
 
+  if (tokenExpiresAt !== undefined && tokenExpiresAt !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(tokenExpiresAt)) {
+    res.status(400).json({ error: "Token expiration must be a date (YYYY-MM-DD)." });
+    return;
+  }
   const tasks: Promise<void>[] = [];
+  if (tokenExpiresAt !== undefined) {
+    tasks.push(setSetting("printavo_token_expires_at", tokenExpiresAt || null));
+  }
 
   if (apiKey !== undefined && apiKey !== "") {
     tasks.push(setSetting("printavo_api_key", apiKey));
@@ -96,8 +107,10 @@ router.put("/settings/printavo", async (req, res): Promise<void> => {
     getSetting("printavo_enabled"),
     getSetting("printavo_polling_interval"),
   ]);
+  const newTokenExpiresAt = await getSetting("printavo_token_expires_at");
 
   res.json({
+    tokenExpiresAt: newTokenExpiresAt ?? DEFAULT_PRINTAVO_TOKEN_EXPIRES,
     apiKeyConfigured: !!newApiKey,
     email: newEmail ?? null,
     shopUrl: newShopUrl ?? null,

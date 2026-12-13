@@ -20,6 +20,7 @@ import { Rewards } from "@/pages/Rewards";
 import { Settings } from "@/pages/Settings";
 import { CheckCredit } from "@/pages/CheckCredit";
 import { CertificateHistory } from "@/pages/CertificateHistory";
+import { HeldEmails } from "@/pages/HeldEmails";
 import NotFound from "@/pages/not-found";
 import { SignedOutLanding } from "@/pages/SignedOutLanding";
 import { PendingAccess } from "@/pages/PendingAccess";
@@ -191,6 +192,7 @@ function Router() {
                   <Route path="/rewards" component={Rewards} />
                   <Route path="/reports/certificates" component={CertificateHistory} />
                   <Route path="/reports" component={Reports} />
+                  <Route path="/held-emails" component={HeldEmails} />
                   <Route path="/settings" component={Settings} />
                   <Route component={NotFound} />
                 </Switch>

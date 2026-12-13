@@ -12,4 +12,5 @@ export interface PrintavoSettingsInput {
   shopUrl?: string;
   enabled?: boolean;
   pollingIntervalMinutes?: number;
+  tokenExpiresAt?: string;
 }

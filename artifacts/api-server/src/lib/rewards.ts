@@ -1,4 +1,5 @@
 import { db } from "@workspace/db";
+import { reportFailure, reportRecovery } from "./adminAlerts";
 import {
   rewardRulesTable,
   rewardAwardsTable,
@@ -1163,8 +1164,10 @@ export async function runRewardsScan(config: PrintavoConfig): Promise<RewardsSca
     invoices = await fetchPaidInvoices(config, cutoffMs);
   } catch (err) {
     logger.error({ err }, "Rewards: failed to fetch paid invoices — will retry next scan");
+    await reportFailure("rewards_scan", err instanceof Error ? err.message : String(err));
     return empty;
   }
+  await reportRecovery("rewards_scan");
 
   const result: RewardsScanResult = { ...empty, scanned: invoices.length };
 

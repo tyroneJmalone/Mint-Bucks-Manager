@@ -4,7 +4,8 @@ import { eq, and, inArray, lt, gt, sql } from "drizzle-orm";
 import { logger } from "./logger";
 import { getPrintavoConfig, getSetting, setSetting, isPrintavoEnabled, isRewardsEnabled, getPollingIntervalMinutes } from "./settings";
 import { fetchRecentOrders } from "./printavo";
-import { sendPrintavoNotificationEmail, sendReminderEmail } from "./email";
+import { sendPrintavoNotificationEmail, sendReminderEmail, type DeliveryControl } from "./email";
+import { reportFailure, reportRecovery, checkPrintavoTokenExpiry } from "./adminAlerts";
 import { runRewardsScan, type RewardsScanResult } from "./rewards";
 import { runBiweeklySummaryPass } from "./biweekly-summary";
 
@@ -40,8 +41,17 @@ export async function runPoll(): Promise<void> {
     logger.warn({ count: swept.length }, "Released stale pending notification claims for retry");
   }
 
-  const lastPollAt = await getSetting("printavo_last_poll_at") ?? new Date(Date.now() - 15 * 60 * 1000).toISOString();
+  const savedLastPollAt = await getSetting("printavo_last_poll_at");
+  const lastPollAt = savedLastPollAt ?? new Date(Date.now() - 15 * 60 * 1000).toISOString();
   logger.info({ lastPollAt }, "Printavo poll starting");
+
+  // Catch-up after an outage (failed polls never advance the cursor, and a
+  // stopped server never polls): every notification found by this poll is late,
+  // so it is held for staff review instead of being sent.
+  const intervalMinutes = await getPollingIntervalMinutes();
+  const backlogGapMs = Math.max(60, intervalMinutes * 3) * 60 * 1000;
+  const isCatchUp = savedLastPollAt != null && Date.now() - Date.parse(savedLastPollAt) > backlogGapMs;
+  let deliveryFailures = 0;
 
   const now = new Date().toISOString();
 
@@ -50,8 +60,11 @@ export async function runPoll(): Promise<void> {
     orders = await fetchRecentOrders(config, lastPollAt);
   } catch (err) {
     logger.error({ err }, "Printavo poll: failed to fetch orders — cursor not advanced, will retry next poll");
+    await reportFailure("printavo_poll", err instanceof Error ? err.message : String(err));
     return;
   }
+  await reportRecovery("printavo_poll");
+  if (isCatchUp) logger.warn({ lastPollAt, count: orders.length }, "Printavo catch-up poll — notifications will be held, not sent");
 
   logger.info({ count: orders.length }, "Printavo poll: orders fetched");
 
@@ -120,6 +133,17 @@ export async function runPoll(): Promise<void> {
         getSetting("printavo_notification_email_image"),
       ]);
 
+      const orderAgeMs = Date.now() - new Date(order.createdAt).getTime();
+      const late = isCatchUp || orderAgeMs > 24 * 60 * 60 * 1000;
+      const delivery: DeliveryControl = {
+        holdReason: late ? "backlog" : null,
+        holdDetail: late
+          ? `Order #${order.visualId} (created ${order.createdAt}) was found late, after the Printavo connection had been down since ${lastPollAt}.`
+          : null,
+        holdOnFailure: true,
+        source: { type: "notification_log", id: logId },
+      };
+
       const delivered = await sendPrintavoNotificationEmail({
         customSubject: printavoSubject,
         customBody: printavoBody,
@@ -132,9 +156,17 @@ export async function runPoll(): Promise<void> {
         ownerEmail: order.ownerEmail,
         imageObjectPath,
         customerId: localCustomer.id,
+        delivery,
       });
 
-      if (delivered) {
+      if (delivery.outcome === "held") {
+        // Held for staff review — never retried automatically.
+        await db
+          .update(notificationLogTable)
+          .set({ deliveryStatus: "held" })
+          .where(eq(notificationLogTable.id, logId));
+        if (!late) deliveryFailures++;
+      } else if (delivered) {
         await db
           .update(notificationLogTable)
           .set({ deliveryStatus: "sent" })
@@ -173,6 +205,9 @@ export async function runPoll(): Promise<void> {
 
   await setSetting("printavo_last_poll_at", advanceTo);
   logger.info({ advanceTo }, "Printavo poll complete");
+  if (deliveryFailures > 0) {
+    await reportFailure("email_delivery", `${deliveryFailures} new-order notification email(s) could not be delivered and were held for review.`);
+  }
 }
 
 // Rewards evaluation pass. Runs in the same tick as the notification poll but
@@ -221,7 +256,11 @@ export async function startPoller(): Promise<void> {
     // Check immediately at startup and periodically thereafter, including
     // after downtime; the DB claim coordinates all production instances.
     void checkSummary();
-    summaryTimer = setInterval(() => { void checkSummary(); }, 5 * 60 * 1000);
+    void checkPrintavoTokenExpiry();
+    summaryTimer = setInterval(() => {
+      void checkSummary();
+      void checkPrintavoTokenExpiry();
+    }, 5 * 60 * 1000);
   }
 
   const [printavoEnabled, rewardsEnabled] = await Promise.all([
@@ -296,8 +335,10 @@ async function tick(): Promise<void> {
 
     try {
       await runReminderPass();
+      await reportRecovery("reminder_pass");
     } catch (err) {
       logger.error({ err }, "Rule reminder pass error");
+      await reportFailure("reminder_pass", err instanceof Error ? err.message : String(err));
     }
   }
 }
@@ -387,12 +428,21 @@ export async function runReminderPass(emailSender: ReminderEmailSender = sendRem
     .from(ruleRemindersTable)
     .innerJoin(rewardRulesTable, eq(rewardRulesTable.id, ruleRemindersTable.ruleId));
 
+  // Late reminders are held for staff review, never sent automatically:
+  // anything due more than a day ago, or due >1h ago when this pass follows a
+  // gap of more than an hour (server/automation downtime).
+  const previousPassAt = await getSetting("reminders_last_pass_at");
+  await setSetting("reminders_last_pass_at", new Date(now).toISOString());
+  const afterGap = previousPassAt != null && now - Date.parse(previousPassAt) > 60 * 60 * 1000;
+
   const active = reminders.filter(r => r.ruleEnabled);
   if (!active.length) return;
 
   const nowDate = new Date(now);
   const DAY_MS = 24 * 60 * 60 * 1000;
   let sentCount = 0;
+  let heldFailures = 0;
+
 
   for (const { reminder } of active) {
     // Credits from this rule that still have a balance and are active.
@@ -428,6 +478,21 @@ export async function runReminderPass(emailSender: ReminderEmailSender = sendRem
         .returning({ id: reminderSendsTable.id });
       if (!claimed.length) continue;
 
+      // A reminder can't be "late" before the credit was issued or before the
+      // reminder step was added (e.g. a short-dated credit or a newly added step).
+      const scheduledAt = reminder.anchor === "after_issue"
+        ? credit.issuedAt.getTime() + reminder.offsetDays * DAY_MS
+        : (credit.expiresAt?.getTime() ?? now) - reminder.offsetDays * DAY_MS;
+      const dueAt = Math.max(scheduledAt, credit.issuedAt.getTime(), reminder.createdAt.getTime());
+      const overdueMs = now - dueAt;
+      const late = overdueMs > DAY_MS || (afterGap && overdueMs > 60 * 60 * 1000);
+      const delivery: DeliveryControl = {
+        holdReason: late ? "backlog" : null,
+        holdDetail: late ? `Reminder was due ${new Date(dueAt).toISOString()} but had not been sent on time.` : null,
+        holdOnFailure: true,
+        source: { type: "reminder_sends", id: claimed[0].id },
+      };
+
       const delivered = await emailSender({
         customerName: customer.name,
         customerEmail: customer.email,
@@ -446,9 +511,16 @@ export async function runReminderPass(emailSender: ReminderEmailSender = sendRem
         // the DB status update commits, the stale-pending sweep can safely retry
         // without sending a second email to the customer.
         idempotencyKey: `reminder:${credit.id}:${reminder.id}`,
+        delivery,
       }).catch(() => false);
 
-      if (delivered) {
+      if (delivery.outcome === "held") {
+        await db
+          .update(reminderSendsTable)
+          .set({ deliveryStatus: "held" })
+          .where(eq(reminderSendsTable.id, claimed[0].id));
+        if (!late) heldFailures++;
+      } else if (delivered) {
         await db
           .update(reminderSendsTable)
           .set({ deliveryStatus: "sent", sentAt: new Date() })
@@ -463,6 +535,9 @@ export async function runReminderPass(emailSender: ReminderEmailSender = sendRem
   }
 
   if (sentCount > 0) logger.info({ sentCount }, "Rule reminder pass complete");
+  if (heldFailures > 0) {
+    await reportFailure("email_delivery", `${heldFailures} reminder email(s) could not be delivered and were held for review.`);
+  }
 }
 
 export function stopPoller(): void {

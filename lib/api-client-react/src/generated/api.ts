@@ -45,10 +45,12 @@ import type {
   GetRecentActivityParams,
   GetTopCustomersParams,
   HealthStatus,
+  HeldEmail,
   InvoiceSearchResult,
   ListCreditsParams,
   ListCustomersParams,
   ListEmailLogParams,
+  ListHeldEmailsParams,
   ListRedemptionsParams,
   ListRewardAwardsParams,
   MessageResult,
@@ -4382,6 +4384,230 @@ export function useListEmailLog<TData = Awaited<ReturnType<typeof listEmailLog>>
 
 
 
+
+export const getListHeldEmailsUrl = (params?: ListHeldEmailsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/held-emails?${stringifiedParams}` : `/api/held-emails`
+}
+
+/**
+ * @summary List automated emails held for review (late or failed), newest first
+ */
+export const listHeldEmails = async (params?: ListHeldEmailsParams, options?: RequestInit): Promise<HeldEmail[]> => {
+
+  return customFetch<HeldEmail[]>(getListHeldEmailsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListHeldEmailsQueryKey = (params?: ListHeldEmailsParams,) => {
+    return [
+    `/api/held-emails`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListHeldEmailsQueryOptions = <TData = Awaited<ReturnType<typeof listHeldEmails>>, TError = ErrorType<unknown>>(params?: ListHeldEmailsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listHeldEmails>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListHeldEmailsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listHeldEmails>>> = ({ signal }) => listHeldEmails(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listHeldEmails>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListHeldEmailsQueryResult = NonNullable<Awaited<ReturnType<typeof listHeldEmails>>>
+export type ListHeldEmailsQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary List automated emails held for review (late or failed), newest first
+ */
+
+export function useListHeldEmails<TData = Awaited<ReturnType<typeof listHeldEmails>>, TError = ErrorType<unknown>>(
+ params?: ListHeldEmailsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listHeldEmails>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListHeldEmailsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSendHeldEmailUrl = (id: number,) => {
+
+
+
+
+  return `/api/held-emails/${id}/send`
+}
+
+/**
+ * @summary Send a held email now, exactly as it was prepared
+ */
+export const sendHeldEmail = async (id: number, options?: RequestInit): Promise<HeldEmail> => {
+
+  return customFetch<HeldEmail>(getSendHeldEmailUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+export const getSendHeldEmailMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendHeldEmail>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof sendHeldEmail>>, TError,{id: number}, TContext> => {
+
+const mutationKey = ['sendHeldEmail'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof sendHeldEmail>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
+
+          return  sendHeldEmail(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SendHeldEmailMutationResult = NonNullable<Awaited<ReturnType<typeof sendHeldEmail>>>
+
+    export type SendHeldEmailMutationError = ErrorType<void>
+
+    /**
+ * @summary Send a held email now, exactly as it was prepared
+ */
+export const useSendHeldEmail = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendHeldEmail>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof sendHeldEmail>>,
+        TError,
+        {id: number},
+        TContext
+      > => {
+      return useMutation(getSendHeldEmailMutationOptions(options));
+    }
+
+export const getDismissHeldEmailUrl = (id: number,) => {
+
+
+
+
+  return `/api/held-emails/${id}/dismiss`
+}
+
+/**
+ * @summary Dismiss a held email without sending it
+ */
+export const dismissHeldEmail = async (id: number, options?: RequestInit): Promise<HeldEmail> => {
+
+  return customFetch<HeldEmail>(getDismissHeldEmailUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+export const getDismissHeldEmailMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof dismissHeldEmail>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof dismissHeldEmail>>, TError,{id: number}, TContext> => {
+
+const mutationKey = ['dismissHeldEmail'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof dismissHeldEmail>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
+
+          return  dismissHeldEmail(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DismissHeldEmailMutationResult = NonNullable<Awaited<ReturnType<typeof dismissHeldEmail>>>
+
+    export type DismissHeldEmailMutationError = ErrorType<void>
+
+    /**
+ * @summary Dismiss a held email without sending it
+ */
+export const useDismissHeldEmail = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof dismissHeldEmail>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof dismissHeldEmail>>,
+        TError,
+        {id: number},
+        TContext
+      > => {
+      return useMutation(getDismissHeldEmailMutationOptions(options));
+    }
 
 export const getSendTestRewardEmailUrl = () => {
 

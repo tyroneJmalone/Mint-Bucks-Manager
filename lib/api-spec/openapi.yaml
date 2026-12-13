@@ -1147,6 +1147,74 @@ paths:
                 items:
                   $ref: "#/components/schemas/EmailLogEntry"
 
+  /held-emails:
+    get:
+      tags: [credits]
+      operationId: listHeldEmails
+      summary: List automated emails held for review (late or failed), newest first
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [held, sent, dismissed, all]
+            default: held
+      responses:
+        "200":
+          description: Held emails
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/HeldEmail"
+
+  /held-emails/{id}/send:
+    post:
+      tags: [credits]
+      operationId: sendHeldEmail
+      summary: Send a held email now, exactly as it was prepared
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Updated held email (status sent, or still held with lastError on failure)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HeldEmail"
+        "404":
+          description: Not found
+        "409":
+          description: Already sent, dismissed, or being sent
+
+  /held-emails/{id}/dismiss:
+    post:
+      tags: [credits]
+      operationId: dismissHeldEmail
+      summary: Dismiss a held email without sending it
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Updated held email
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HeldEmail"
+        "404":
+          description: Not found
+        "409":
+          description: Already sent, dismissed, or being sent
+
   /rewards/test-email:
     post:
       tags: [rewards]
@@ -1769,6 +1837,9 @@ components:
           type: boolean
         pollingIntervalMinutes:
           type: integer
+        tokenExpiresAt:
+          type: string
+          description: Printavo API token expiration date (YYYY-MM-DD); admin is emailed 7 days before.
 
     PrintavoTestInput:
       type: object
@@ -1791,6 +1862,8 @@ components:
           type: boolean
         pollingIntervalMinutes:
           type: integer
+        tokenExpiresAt:
+          type: string
 
     PrintavoConnectionResult:
       type: object
@@ -2150,6 +2223,41 @@ components:
         triggeredBy:
           type: ["string", "null"]
           description: Email of the staff member whose action triggered this send (null for automated sends).
+
+    HeldEmail:
+      type: object
+      required: [id, emailType, reason, reasonDetail, status, customerId, creditId, customerName, recipient, subject, lastError, triggeredAt, resolvedAt, resolvedBy]
+      properties:
+        id:
+          type: integer
+        emailType:
+          type: string
+        reason:
+          type: string
+          enum: [backlog, delivery_failed]
+        reasonDetail:
+          type: ["string", "null"]
+        status:
+          type: string
+          enum: [held, sending, sent, dismissed]
+        customerId:
+          type: ["integer", "null"]
+        creditId:
+          type: ["integer", "null"]
+        customerName:
+          type: ["string", "null"]
+        recipient:
+          type: string
+        subject:
+          type: string
+        lastError:
+          type: ["string", "null"]
+        triggeredAt:
+          type: string
+        resolvedAt:
+          type: ["string", "null"]
+        resolvedBy:
+          type: ["string", "null"]
 
     TestEmailRequest:
       type: object

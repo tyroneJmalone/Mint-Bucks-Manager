@@ -603,7 +603,8 @@ export const GetSettingsPrintavoResponse = zod.object({
   "email": zod.string().nullish(),
   "shopUrl": zod.string().nullish(),
   "enabled": zod.boolean(),
-  "pollingIntervalMinutes": zod.number()
+  "pollingIntervalMinutes": zod.number(),
+  "tokenExpiresAt": zod.string().optional().describe('Printavo API token expiration date (YYYY-MM-DD); admin is emailed 7 days before.')
 })
 
 
@@ -615,7 +616,8 @@ export const UpdateSettingsPrintavoBody = zod.object({
   "email": zod.string().optional(),
   "shopUrl": zod.string().optional(),
   "enabled": zod.boolean().optional(),
-  "pollingIntervalMinutes": zod.number().optional()
+  "pollingIntervalMinutes": zod.number().optional(),
+  "tokenExpiresAt": zod.string().optional()
 })
 
 export const UpdateSettingsPrintavoResponse = zod.object({
@@ -623,7 +625,8 @@ export const UpdateSettingsPrintavoResponse = zod.object({
   "email": zod.string().nullish(),
   "shopUrl": zod.string().nullish(),
   "enabled": zod.boolean(),
-  "pollingIntervalMinutes": zod.number()
+  "pollingIntervalMinutes": zod.number(),
+  "tokenExpiresAt": zod.string().optional().describe('Printavo API token expiration date (YYYY-MM-DD); admin is emailed 7 days before.')
 })
 
 
@@ -1426,6 +1429,84 @@ export const ListEmailLogResponseItem = zod.object({
   "triggeredBy": zod.string().nullish().describe('Email of the staff member whose action triggered this send (null for automated sends).')
 })
 export const ListEmailLogResponse = zod.array(ListEmailLogResponseItem)
+
+
+/**
+ * @summary List automated emails held for review (late or failed), newest first
+ */
+export const listHeldEmailsQueryStatusDefault = `held`;
+
+export const ListHeldEmailsQueryParams = zod.object({
+  "status": zod.enum(['held', 'sent', 'dismissed', 'all']).default(listHeldEmailsQueryStatusDefault)
+})
+
+export const ListHeldEmailsResponseItem = zod.object({
+  "id": zod.number(),
+  "emailType": zod.string(),
+  "reason": zod.enum(['backlog', 'delivery_failed']),
+  "reasonDetail": zod.string().nullable(),
+  "status": zod.enum(['held', 'sending', 'sent', 'dismissed']),
+  "customerId": zod.number().nullable(),
+  "creditId": zod.number().nullable(),
+  "customerName": zod.string().nullable(),
+  "recipient": zod.string(),
+  "subject": zod.string(),
+  "lastError": zod.string().nullable(),
+  "triggeredAt": zod.string(),
+  "resolvedAt": zod.string().nullable(),
+  "resolvedBy": zod.string().nullable()
+})
+export const ListHeldEmailsResponse = zod.array(ListHeldEmailsResponseItem)
+
+
+/**
+ * @summary Send a held email now, exactly as it was prepared
+ */
+export const SendHeldEmailParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const SendHeldEmailResponse = zod.object({
+  "id": zod.number(),
+  "emailType": zod.string(),
+  "reason": zod.enum(['backlog', 'delivery_failed']),
+  "reasonDetail": zod.string().nullable(),
+  "status": zod.enum(['held', 'sending', 'sent', 'dismissed']),
+  "customerId": zod.number().nullable(),
+  "creditId": zod.number().nullable(),
+  "customerName": zod.string().nullable(),
+  "recipient": zod.string(),
+  "subject": zod.string(),
+  "lastError": zod.string().nullable(),
+  "triggeredAt": zod.string(),
+  "resolvedAt": zod.string().nullable(),
+  "resolvedBy": zod.string().nullable()
+})
+
+
+/**
+ * @summary Dismiss a held email without sending it
+ */
+export const DismissHeldEmailParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const DismissHeldEmailResponse = zod.object({
+  "id": zod.number(),
+  "emailType": zod.string(),
+  "reason": zod.enum(['backlog', 'delivery_failed']),
+  "reasonDetail": zod.string().nullable(),
+  "status": zod.enum(['held', 'sending', 'sent', 'dismissed']),
+  "customerId": zod.number().nullable(),
+  "creditId": zod.number().nullable(),
+  "customerName": zod.string().nullable(),
+  "recipient": zod.string(),
+  "subject": zod.string(),
+  "lastError": zod.string().nullable(),
+  "triggeredAt": zod.string(),
+  "resolvedAt": zod.string().nullable(),
+  "resolvedBy": zod.string().nullable()
+})
 
 
 /**

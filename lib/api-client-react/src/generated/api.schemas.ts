@@ -337,6 +337,8 @@ export interface PrintavoSettings {
   shopUrl?: string | null;
   enabled: boolean;
   pollingIntervalMinutes: number;
+  /** Printavo API token expiration date (YYYY-MM-DD); admin is emailed 7 days before. */
+  tokenExpiresAt?: string;
 }
 
 export interface PrintavoTestInput {
@@ -350,6 +352,7 @@ export interface PrintavoSettingsInput {
   shopUrl?: string;
   enabled?: boolean;
   pollingIntervalMinutes?: number;
+  tokenExpiresAt?: string;
 }
 
 export interface PrintavoConnectionResult {
@@ -721,6 +724,48 @@ export interface EmailLogEntry {
      * @nullable
      */
   triggeredBy?: string | null;
+}
+
+export type HeldEmailReason = typeof HeldEmailReason[keyof typeof HeldEmailReason];
+
+
+export const HeldEmailReason = {
+  backlog: 'backlog',
+  delivery_failed: 'delivery_failed',
+} as const;
+
+export type HeldEmailStatus = typeof HeldEmailStatus[keyof typeof HeldEmailStatus];
+
+
+export const HeldEmailStatus = {
+  held: 'held',
+  sending: 'sending',
+  sent: 'sent',
+  dismissed: 'dismissed',
+} as const;
+
+export interface HeldEmail {
+  id: number;
+  emailType: string;
+  reason: HeldEmailReason;
+  /** @nullable */
+  reasonDetail: string | null;
+  status: HeldEmailStatus;
+  /** @nullable */
+  customerId: number | null;
+  /** @nullable */
+  creditId: number | null;
+  /** @nullable */
+  customerName: string | null;
+  recipient: string;
+  subject: string;
+  /** @nullable */
+  lastError: string | null;
+  triggeredAt: string;
+  /** @nullable */
+  resolvedAt: string | null;
+  /** @nullable */
+  resolvedBy: string | null;
 }
 
 export type TestEmailRequestEmailType = typeof TestEmailRequestEmailType[keyof typeof TestEmailRequestEmailType];
@@ -1140,6 +1185,20 @@ customerId?: number;
 creditId?: number;
 limit?: number;
 };
+
+export type ListHeldEmailsParams = {
+status?: ListHeldEmailsStatus;
+};
+
+export type ListHeldEmailsStatus = typeof ListHeldEmailsStatus[keyof typeof ListHeldEmailsStatus];
+
+
+export const ListHeldEmailsStatus = {
+  held: 'held',
+  sent: 'sent',
+  dismissed: 'dismissed',
+  all: 'all',
+} as const;
 
 export type SendTestRewardEmail200 = {
   success: boolean;

@@ -233,3 +233,11 @@ describe("issued email internal copy", () => {
     );
   });
 });
+describe("recipient splitting", () => {
+  it("splits comma-separated addresses inside one email field into a list", async () => {
+    const { splitRecipients } = await import("./email");
+    expect(splitRecipients("Jane <a@example.invalid, b@example.invalid>")).toEqual(["a@example.invalid", "b@example.invalid"]);
+    expect(splitRecipients("a@example.invalid; b@example.invalid")).toEqual(["a@example.invalid", "b@example.invalid"]);
+    expect(splitRecipients("Jane <a@example.invalid>")).toBe("Jane <a@example.invalid>");
+  });
+});

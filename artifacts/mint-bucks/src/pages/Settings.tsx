@@ -40,6 +40,7 @@ interface PrintavoSettings {
   shopUrl: string | null;
   enabled: boolean;
   pollingIntervalMinutes: number;
+  tokenExpiresAt?: string;
 }
 
 interface ConnectionResult {
@@ -60,6 +61,7 @@ const settingsSchema = z.object({
   shopUrl: z.string().optional(),
   enabled: z.boolean(),
   pollingIntervalMinutes: z.coerce.number().int().min(1).max(1440),
+  tokenExpiresAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a date").or(z.literal("")),
 });
 type SettingsFormData = z.infer<typeof settingsSchema>;
 
@@ -351,8 +353,9 @@ export function Settings() {
           shopUrl: settings.shopUrl ?? "",
           enabled: settings.enabled,
           pollingIntervalMinutes: settings.pollingIntervalMinutes,
+          tokenExpiresAt: settings.tokenExpiresAt ?? "",
         }
-      : { apiKey: "", email: "", shopUrl: "", enabled: false, pollingIntervalMinutes: 15 },
+      : { apiKey: "", email: "", shopUrl: "", enabled: false, pollingIntervalMinutes: 15, tokenExpiresAt: "" },
   });
 
   const saveSettings = useMutation({
@@ -486,6 +489,23 @@ export function Settings() {
                   </FormControl>
                   <FormDescription>
                     Find your API token in Printavo → Settings → Account → API Token
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="tokenExpiresAt"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Token Expiration Date</FormLabel>
+                  <FormControl>
+                    <Input type="date" {...field} className="w-48" />
+                  </FormControl>
+                  <FormDescription>
+                    it@mintprintworks.com is emailed one week before this date. Update it whenever you replace the token.
                   </FormDescription>
                   <FormMessage />
                 </FormItem>

@@ -8,6 +8,7 @@ import {
   BarChart3,
   FileText,
   Settings,
+  MailWarning,
 } from "lucide-react";
 import { LogOut } from "lucide-react";
 import { useClerk, useUser } from "@clerk/react";
@@ -25,6 +26,7 @@ const navItems = [
   { href: "/rewards", label: "Rewards", icon: Gift },
   { href: "/reports", label: "Reports", icon: BarChart3 },
   { href: "/reports/certificates", label: "Cert. History", icon: FileText },
+  { href: "/held-emails", label: "Held Emails", icon: MailWarning },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 

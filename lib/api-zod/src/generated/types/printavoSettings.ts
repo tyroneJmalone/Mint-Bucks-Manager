@@ -14,4 +14,6 @@ export interface PrintavoSettings {
   shopUrl?: string | null;
   enabled: boolean;
   pollingIntervalMinutes: number;
+  /** Printavo API token expiration date (YYYY-MM-DD); admin is emailed 7 days before. */
+  tokenExpiresAt?: string;
 }

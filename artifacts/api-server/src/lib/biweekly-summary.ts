@@ -2,6 +2,7 @@ import { db, biweeklyReportSendsTable, creditsTable, customersTable, redemptions
 import { and, eq, gte, inArray, gt, lt, or, sql } from "drizzle-orm";
 import { sendBiweeklySummaryEmail } from "./email";
 import { logger } from "./logger";
+import { reportFailure, reportRecovery } from "./adminAlerts";
 
 const ZONE = "America/New_York";
 const ANCHOR = "2026-09-28";
@@ -208,6 +209,7 @@ export async function runBiweeklySummaryPass(
     await db.update(biweeklyReportSendsTable).set({ deliveryStatus: "sent", sentAt: new Date() })
       .where(and(eq(biweeklyReportSendsTable.periodStart, period.startDay), eq(biweeklyReportSendsTable.attemptAt, now)));
     logger.info({ period: period.startDay }, "Biweekly summary delivered");
+    await reportRecovery("biweekly_summary");
   } catch (err) {
     // A false/throw from the provider may mean the request was accepted before
     // a network failure. Keep the original claim and payload for bounded retry.
@@ -220,5 +222,6 @@ export async function runBiweeklySummaryPass(
       ));
     }
     logger.error({ err, period: period.startDay, sendAttempted }, "Biweekly summary delivery failed");
+    await reportFailure("biweekly_summary", err instanceof Error ? err.message : String(err));
   }
 }
